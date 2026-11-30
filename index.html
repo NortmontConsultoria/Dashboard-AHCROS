@@ -833,7 +833,7 @@ details.v51-orig>summary{font-weight:700}
    para "R$ 51,6mil → R$ 54,8mil" caber numa linha em qualquer zoom; o teto é o tamanho anterior */
 .ind-card .ic-dual-left{container-type:inline-size}
 .ind-card .ic-dual-nums{flex-wrap:nowrap;gap:clamp(3px,1.4cqi,6px)}
-.ind-card .ic-dual-cur{font-size:clamp(18px,8.6cqi,34px)!important;letter-spacing:-.5px}
+.ind-card .ic-dual-cur{font-size:clamp(16px,8.6cqi,34px)!important;letter-spacing:-.5px}
 .ind-card .ic-dual-prev{font-size:clamp(11px,4.2cqi,17px)!important}
 .ind-card .ic-dual-arrow{font-size:clamp(10px,3.6cqi,14px)!important}
 .ind-card .ic-dual-sub{font-size:clamp(11px,3.7cqi,14px)!important}
@@ -874,6 +874,17 @@ details.v51-orig>summary{font-weight:700}
 /* v67: consolidado do período à direita, com o período escrito embaixo */
 .ind-card .ic-avg-per{font-size:11px;font-weight:600;color:var(--text-muted);margin-top:1px;white-space:nowrap}
 .v51-vol .v51-vol-s{min-height:0}
+/* v72: média mensal ao lado do consolidado-soma */
+.ind-card .ic-avg-media{font-size:11.5px;font-weight:700;color:var(--fg);margin-top:2px;white-space:normal;contain:inline-size;cursor:help}
+.v51-slot .ind-card .ic-avg-media{font-size:clamp(10.5px,2.2cqi,12px)}
+@container (min-width:800px){ .v51-slot .ind-card .ic-avg-media{contain:none;white-space:nowrap} }
+@container (min-width:700px) and (max-width:819px){ .v51-slot .ind-card .ic-avg-value{font-size:18px} }
+@container (min-width:480px) and (max-width:699px){ .v51-slot .ind-card .ic-avg-media{contain:none;white-space:nowrap} }
+.v72-med{cursor:help;display:inline-block}
+.v72-nw{white-space:nowrap}
+.ic-goal-foot.v72-foot2{margin-top:2px}
+.ic-goal-foot.v72-foot2 > span{font-weight:600;opacity:.85}
+.v67-cl-t .v72-med{font-weight:600}
 </style>
 </head>
 <body>
@@ -1731,11 +1742,19 @@ function mesesComDado(d){
 // A linha tracejada do gráfico continua sendo a meta MENSAL — o gráfico é mês a mês.
 function metaEfetiva(ind, d, sel){
   if(!d || d.meta===null || d.meta===undefined) return null;
-  if(d._estoque) return d.meta;                    // estoque: compara a posição com a meta, sem acumular
-  if(!sel || !cobreTudo(d,sel)) return d.meta;
-  if(ind.tipo==='Taxa/%') return d.meta;          // consolidado de % já é média
+  const cs = consSoma(ind, d, sel);                // v72: mesma regra que decide a média mensal do consolidado
+  return cs ? d.meta*cs.n : d.meta;
+}
+// v72: o consolidado do período é SOMA dos meses? Mesma regra que acumula a meta (metaEfetiva):
+// seleção cobre todos os meses lançados, não é Taxa/% nem estoque, 2+ meses, e o CONSOLIDADO da
+// central fica mais perto da soma que da média dos meses. Devolve {n, soma, media} ou null.
+// Média mensal = soma do período (o consolidado mostrado) ÷ nº de meses com lançamento no período.
+function consSoma(ind, d, sel){
+  if(!d || !d.meses || d._estoque) return null;
+  if(!sel || !cobreTudo(d,sel)) return null;
+  if(ind.tipo==='Taxa/%') return null;            // consolidado de % já é média
   const n = mesesComDado(d);
-  if(n<=1 || d.cons===null || d.cons===undefined || isNaN(d.cons)) return d.meta;
+  if(n<=1 || d.cons===null || d.cons===undefined || isNaN(d.cons)) return null;
 
   // Em vez de PRESUMIR que todo Valor/Qtd soma, o dashboard olha o consolidado que a central
   // devolveu e descobre o regime: se ele bate com a SOMA dos meses, a meta é acumulada; se bate
@@ -1746,7 +1765,17 @@ function metaEfetiva(ind, d, sel){
   let soma = 0;
   for(let i=0;i<12;i++){ const v=d.meses[i]; if(v!==null && v!==undefined && !isNaN(v)) soma+=v; }
   const media = soma/n;
-  return Math.abs(d.cons-soma) < Math.abs(d.cons-media) ? d.meta*n : d.meta;
+  if(!(Math.abs(d.cons-soma) < Math.abs(d.cons-media))) return null;
+  const ms = [...Array(12).keys()].filter(i=>d.meses[i]!==null&&d.meses[i]!==undefined&&!isNaN(d.meses[i]));
+  return { n, soma:d.cons, media:d.cons/n, meses:ms };
+}
+function v72MediaTip(cs){
+  return 'Média mensal = soma do período ÷ '+cs.n+' meses com lançamento ('+cs.meses.map(i=>MESES[i]).join(', ')+')';
+}
+function v72MediaTxt(cs, ind, fv){
+  if(!cs) return '';
+  const f = fv ? fv(cs.media) : fmtVal(cs.media, ind);
+  return f ? 'média <span class="v72-nw">'+f+'/mês</span>' : '';
 }
 
 function calcAtt(cur, meta){
@@ -1834,12 +1863,18 @@ function streakZero(d, ateIdx){
 }
 
 // v67b: uma linha de atingimento (rótulo, % da meta/limite, barra, real × referência)
-function v67Goal(ind, cur, meta, rot, metaNota){
+function v67Goal(ind, cur, meta, rot, metaNota, media){
   const isLimite = ind.invertido, refLbl = isLimite ? 'Limite' : 'Meta';
   const semDado = (cur===null||cur===undefined||isNaN(cur));
   const vF = semDado ? null : fmtVal(cur, ind);
   const metaD = (fmtMeta(meta,ind)||String(meta)) + (metaNota ? ` <span style="opacity:.6;font-weight:400">(${metaNota})</span>` : '');
-  const foot = `<div class="ic-goal-foot"><span>Real: <strong>${vF||'&mdash;'}</strong></span><span>${refLbl}: <strong>${metaD}</strong></span></div>`;
+  // v72: com média (consolidado-soma), a 1ª fileira fica Real × Meta do período e uma 2ª fileira põe
+  // a média mensal ao lado da meta mensal (× meses), cada pedaço sem quebra.
+  const comMed = !!(media && media.txt);
+  const foot = comMed
+    ? `<div class="ic-goal-foot"><span>Real: <strong>${vF||'&mdash;'}</strong></span><span>${refLbl}: <strong>${fmtMeta(meta,ind)||String(meta)}</strong></span></div>`
+      + `<div class="ic-goal-foot v72-foot2"><span class="v72-med" title="${media.tip}">${media.txt}</span>${metaNota?`<span class="v72-nw" title="${refLbl} do período = ${refLbl.toLowerCase()} mensal × meses com lançamento">${metaNota}</span>`:''}</div>`
+    : `<div class="ic-goal-foot"><span>Real: <strong>${vF||'&mdash;'}</strong></span><span>${refLbl}: <strong>${metaD}</strong></span></div>`;
   const topo = (cls,txt,tip)=>`<div class="ic-goal-top"><span class="ic-goal-lbl">${rot}</span><span class="ic-goal-pct ${cls}"${tip?` title="${tip}"`:''}>${txt}</span></div>`;
   if(meta===0){
     const dentro = !semDado && (isLimite ? cur<=0 : cur>=0);
@@ -1961,10 +1996,12 @@ function htmlCard(ind, titulo){          // v64: titulo = título do LAYOUT, com
         dualSub = nomes +
           (dtP ? ` <span class="ic-dual-delta" style="color:${corDelta(dtP)}">${dtP.arrow} ${dtP.txt}</span>` : '');
       }
+      const csC = consSoma(ind, d, sel), mdC = v72MediaTxt(csC, ind);
       avgH = `<div class="ic-dual-avg">
       <div class="ic-avg-label" style="${mintStyle}">${d&&d._estoque?'último mês':cobreTudo(d,sel)?'consolidado':'média'}</div>
       <div class="ic-avg-value">${fmtVal(perV,ind)||'&mdash;'}</div>
-      <div class="ic-avg-per">${periodoLbl(sel)}</div>
+      <div class="ic-avg-per">${csC?'soma ':''}${periodoLbl(sel)}</div>
+      ${mdC?`<div class="ic-avg-media" title="${v72MediaTip(csC)}">${mdC}</div>`:''}
     </div>`;
     }
 
@@ -2047,7 +2084,9 @@ function htmlCard(ind, titulo){          // v64: titulo = título do LAYOUT, com
     if(sel.length>1 && nPer>1){
       const mP = metaEfetiva(ind, d, sel);
       const nA = (mP!==null && metaMes) ? Math.round(mP/metaMes) : 1;
-      goalH += v67Goal(ind, perV, mP, '<span class="v67-tag">Consolidado '+periodoLbl(sel)+'</span>', nA>1 ? fmtMeta(metaMes,ind)+'/mês × '+nA : null);
+      const csG = consSoma(ind, d, sel);
+      goalH += v67Goal(ind, perV, mP, '<span class="v67-tag">Consolidado '+periodoLbl(sel)+'</span>', nA>1 ? fmtMeta(metaMes,ind)+'/mês × '+nA : null,
+        csG ? {txt:v72MediaTxt(csG,ind), tip:v72MediaTip(csG)} : null);
     }
   }
 
@@ -2425,7 +2464,7 @@ function valBruto(b,sel){
   const r=b.consolida;
   if(r==='MÉDIA'||r==='MEDIA') return {v:vs.reduce((s,x)=>s+x,0)/vs.length,rot:'média'};
   if(r==='ÚLTIMO'||r==='ULTIMO'||r==='NENHUM'){ const i=[...sel].reverse().find(k=>b.meses[k]!==null&&b.meses[k]!==undefined); return {v:b.meses[i],rot:'em '+MESES[i]}; }
-  return {v:vs.reduce((s,x)=>s+x,0),rot:'soma'};
+  return {v:vs.reduce((s,x)=>s+x,0),rot:'soma',n:vs.length,ms:sel.filter(i=>b.meses[i]!==null&&b.meses[i]!==undefined&&!isNaN(b.meses[i]))};
 }
 function deltaHtml(cur,prev,ind){
   if(cur===null||prev===null||prev===undefined||isNaN(prev)) return '';
@@ -2467,7 +2506,7 @@ function htmlResumo(){
          : `<span class="v51-vd ${df>0?'sobe':'cai'}">${df>0?'▲':'▼'} ${rel===null?nf(Math.abs(df),0):nf(rel,1)+'%'} vs ${MESES[pI]}</span>`;
     }
     const per = sel.length>1 ? valBruto(b,sel) : null;
-    const perH = per&&per.v!==null&&per.v!==undefined ? `<span class="v51-vol-s">${periodoLbl(sel)}: ${per.rot==='soma'?'soma de ':''}${nf(per.v,0)}${per.rot&&per.rot!=='soma'?' ('+per.rot+')':''}</span>` : '';
+    const perH = per&&per.v!==null&&per.v!==undefined ? `<span class="v51-vol-s">${periodoLbl(sel)}: ${per.rot==='soma'?'soma de ':''}${nf(per.v,0)}${per.rot&&per.rot!=='soma'?' ('+per.rot+')':''}${per.rot==='soma'&&per.n>1?` <span class="v72-med" title="Média mensal = soma do período ÷ ${per.n} meses com lançamento (${per.ms.map(i=>MESES[i]).join(', ')})">· média ${nf(per.v/per.n,0)}/mês</span>`:''}</span>` : '';
     return `<div class="v51-vol"><div class="v51-vol-t">${escH(volTit(e))}</div><div class="v51-vol-v">${v===null?'—':nf(v,0)}</div><span class="v51-vol-s">${mB===null?'sem lançamento':MESES[mB]}</span>${dl}${perH}</div>`;
   }).join('');
   const avisos=CHECAGENS.map(c=>{
@@ -2579,11 +2618,12 @@ function leituraPer(ind){
   const sel=getMesesSelecionados(), d=getData(ind); if(!d||sel.length<2) return null;
   const n=sel.filter(i=>d.meses[i]!==null&&d.meses[i]!==undefined&&!isNaN(d.meses[i])).length; if(n<2) return null;
   const cur=calcCurVal(d,sel), meta=metaEfetiva(ind,d,sel);
-  return {d,cur,meta,sc:semCls(cur,meta,ind.invertido)||'sem',lbl:periodoLbl(sel)};
+  return {d,cur,meta,sc:semCls(cur,meta,ind.invertido)||'sem',lbl:periodoLbl(sel),cs:consSoma(ind,d,sel)};
 }
 function v67ConsLinha(P,ind,fv){
   if(!P||P.cur===null||P.cur===undefined) return '';
-  return `<div class="v67-cl"><span class="v67-cl-t"><span class="v67-tag">Consolidado ${P.lbl}</span> <b>${fv?fv(P.cur):fmtVal(P.cur,ind)}</b></span>${barraMeta(P,ind)}</div>`;
+  const md = P.cs ? v72MediaTxt(P.cs, ind, fv) : '';
+  return `<div class="v67-cl"><span class="v67-cl-t"><span class="v67-tag">Consolidado ${P.lbl}</span> <b>${fv?fv(P.cur):fmtVal(P.cur,ind)}</b>${md?` <span class="v72-med" title="${v72MediaTip(P.cs)}">· ${md}</span>`:''}</span>${barraMeta(P,ind)}</div>`;
 }
 function htmlMatriz(ents,sel){
   const parts=ents.map(e=>{ const m=e.ind.label.replace(/\s*\(%\)\s*$/,'').split(' — ').pop().split(' / ');
@@ -2725,7 +2765,7 @@ function htmlRanking(ents,sel){
     const barM=`<span class="v52-rk-bar${ordPer?' v67-fina':''}" title="${lblM}">${okv(L.cur)?`<i class="${L.sc}" style="width:${pct(L.cur)}%"></i>`:''}${temM?`<u style="left:${pct(L.meta)}%"></u>`:''}</span>`;
     const barP=temP?`<span class="v52-rk-bar${ordPer?'':' v67-fina'}" title="Consolidado ${lblP}"><i class="${P.sc}" style="width:${pct(P.cur)}%"></i>${okv(P.meta)?`<u style="left:${pct(P.meta)}%"></u>`:''}</span>`:'';
     const txtM=`<span class="v67-rk-l${ordPer?'':' v67-on'}"><span class="v67-tag">${lblM}</span> <b>${okv(L.cur)?fmtVal(L.cur,ind):'aguardando'}</b><small>${att(L.cur,L.meta,ind)}${temM?' · '+rotMeta(ind,L.meta)+' '+fmtMeta(L.meta,ind):''}</small></span>`;
-    const txtP=temP?`<span class="v67-rk-l${ordPer?' v67-on':''}"><span class="v67-tag">${lblP}</span> <b>${fmtVal(P.cur,ind)}</b><small>${att(P.cur,P.meta,ind)}</small></span>`:'';
+    const txtP=temP?`<span class="v67-rk-l${ordPer?' v67-on':''}"><span class="v67-tag">${lblP}</span> <b>${fmtVal(P.cur,ind)}</b><small>${P.cs?` · <span class="v72-med" title="${v72MediaTip(P.cs)}">${v72MediaTxt(P.cs,ind)}</span>`:''}${att(P.cur,P.meta,ind)}</small></span>`:'';
     return `<div class="v52-rk-row" title="${escH(ind.label)}"><span class="v52-rk-n">${escH(tituloEnt(p.e))}</span>${dlt}
       <span class="v67-rk-bars">${ordPer?barP+barM:barM+barP}</span>
       <span class="v52-rk-v">${ordPer?txtP+txtM:txtM+txtP}</span></div>`; };
@@ -2805,7 +2845,8 @@ function htmlColunas(ents,sel,somar){
   const Ps=ser.map(s=> s.tipo==='real' ? leituraPer(s.ind) : null);
   if(somar){ const pr=Ps.filter((p,q)=>ser[q].tipo==='real'); const iS=ser.length-1;
     if(pr.length&&pr.every(p=>p&&p.cur!==null&&p.cur!==undefined)){ const cur=pr.reduce((a,p)=>a+p.cur,0), meta=pr.every(p=>temMeta(p.meta))?pr.reduce((a,p)=>a+p.meta,0):null;
-      Ps[iS]={cur,meta,sc:indTot?(semCls(cur,meta,indTot.invertido)||'sem'):'sem',lbl:pr[0].lbl}; } }
+      const csT = pr.every(p=>p.cs&&p.cs.n===pr[0].cs.n) ? {n:pr[0].cs.n, soma:cur, media:cur/pr[0].cs.n, meses:pr[0].cs.meses} : null;
+      Ps[iS]={cur,meta,sc:indTot?(semCls(cur,meta,indTot.invertido)||'sem'):'sem',lbl:pr[0].lbl,cs:csT}; } }
   const linhas=ser.map((s,q)=>{ const L=Ls[q];
     const prev=ant!==undefined?s.vals[k-1]:null, cur=s.vals[k];
     const dl=(sel.length===1&&cur!==null&&prev!==null)?deltaHtml(cur,prev,s.tipo==='soma'?indTot:s.ind):'';
